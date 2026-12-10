@@ -21,7 +21,7 @@ An ambient drone synth app for the iPod nano 7th generation, running as a NanoAp
 ## Commands (once scaffolded)
 
 - `scripts/dev build` build without touching the device
-- `scripts/dev install` build and install on the iPod
+- `scripts/dev install` build and install on the iPod. Avoid for now: NanoApps' installer also creates `/iOS/README.txt` on the iPod, outside the allowed folders. Instead: `scripts/dev package`, unzip, copy `Drone.nanoapp` into `/Volumes/iPod/Apps/`, eject.
 - `scripts/dev package` installable zip in `vendor/NanoApps/build/packages/`
 - Host build and tests: follow `vendor/NanoApps/apps/entrain/host/` patterns.
 

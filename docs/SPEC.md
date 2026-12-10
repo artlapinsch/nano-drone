@@ -2,7 +2,7 @@
 
 ## Idea
 
-A pocket drone synth. Plug the iPod into headphones or a mixer, pick a drone, shape it, let it run forever. Changes morph in over about a second instead of jumping, because the device can only play rendered loops (see nano-audio-lab `docs/AUDIO.md`).
+A pocket drone synth. Plug the iPod into headphones or a mixer, pick a drone, shape it, let it run forever. Changes morph in over about a second instead of jumping. The device streams live synthesis (see nano-audio-lab `docs/AUDIO.md`), so morphs can be real parameter glides.
 
 ## Sound engine
 
