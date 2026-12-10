@@ -1,3 +1,6 @@
 [submodule "vendor/NanoApps"]
 	path = vendor/NanoApps
 	url = https://github.com/nfzerox/NanoApps.git
+[submodule "vendor/nano-audio-lab"]
+	path = vendor/nano-audio-lab
+	url = https://github.com/artlapinsch/nano-audio-lab.git
