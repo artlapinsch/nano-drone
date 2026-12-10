@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>	<string>com.artlapinsch.drone</string>
+	<key>CFBundleName</key>		<string>Drone</string>
+	<key>CFBundleExecutable</key>	<string>drone</string>
+	<key>HBAppKind</key>			<integer>1</integer>
+	<key>HBIconGlyph</key>		<string>wind</string>
+	<key>HBIconColor</key>		<string>#F59E0B</string>
+</dict>
+</plist>
