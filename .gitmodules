@@ -1,0 +1,3 @@
+[submodule "vendor/NanoApps"]
+	path = vendor/NanoApps
+	url = https://github.com/nfzerox/NanoApps.git

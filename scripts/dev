@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# scripts/dev: build, install or package nano-drone through NanoApps' ./start.
+#
+# Links app/ into vendor/NanoApps/apps/drone, then runs ./start from there.
+# It always passes the app name, so it never installs the whole NanoApps
+# catalog (which includes the iOS port).
+#
+#   scripts/dev build      build without touching the device
+#   scripts/dev install    build and install on the iPod
+#   scripts/dev package    installable zip in vendor/NanoApps/build/packages/
+#   scripts/dev link       only create the apps/drone link
+#   scripts/dev unlink     remove the apps/drone link
+#
+# Extra arguments go to ./start, for example: scripts/dev install --launch
+#
+# Note for app/Makefile: make runs inside the symlink, but relative paths resolve
+# from the real app/ folder. So include the SDK through $(NANOAPPS), which this
+# script exports, with a fallback for running make by hand:
+#
+#   NANOAPPS ?= ../vendor/NanoApps
+#   include $(NANOAPPS)/sdk/hb_app.mk
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NANOAPPS="$ROOT/vendor/NanoApps"
+APP_NAME="drone"
+LINK="$NANOAPPS/apps/$APP_NAME"
+export NANOAPPS
+
+usage() {
+  sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+die() { echo "dev: $*" >&2; exit 1; }
+
+[ -f "$NANOAPPS/start" ] ||
+  die "vendor/NanoApps is missing. Run: git submodule update --init"
+
+# Homebrew tools (arm-none-eabi-gcc, cargo) when the shell has no brew PATH.
+if ! command -v arm-none-eabi-gcc >/dev/null 2>&1 && [ -x /opt/homebrew/bin/brew ]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+fi
+
+link_app() {
+  if [ -L "$LINK" ]; then
+    [ "$(readlink "$LINK")" = "$ROOT/app" ] || ln -sfn "$ROOT/app" "$LINK"
+  elif [ -e "$LINK" ]; then
+    die "$LINK exists and is not a symlink. Move it away first."
+  else
+    ln -s "$ROOT/app" "$LINK"
+  fi
+  # Keep the link out of the submodule's git status.
+  local exclude
+  exclude="$(git -C "$NANOAPPS" rev-parse --absolute-git-dir)/info/exclude"
+  mkdir -p "$(dirname "$exclude")"
+  grep -qxF "/apps/$APP_NAME" "$exclude" 2>/dev/null || echo "/apps/$APP_NAME" >> "$exclude"
+}
+
+unlink_app() {
+  if [ -L "$LINK" ]; then rm "$LINK"; fi
+}
+
+require_app() {
+  [ -f "$ROOT/app/Makefile" ] ||
+    die "app/ has no Makefile yet. Milestone 2 scaffolds it from apps/entrain."
+}
+
+run_start() {
+  require_app
+  link_app
+  cd "$NANOAPPS"
+  exec ./start "$@"
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  build)   run_start build   "$APP_NAME" "$@" ;;
+  install) run_start install "$APP_NAME" "$@" ;;
+  package) run_start package "$APP_NAME" "$@" ;;
+  link)    link_app; echo "linked $LINK -> $ROOT/app" ;;
+  unlink)  unlink_app; echo "removed $LINK" ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
