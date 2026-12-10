@@ -39,6 +39,6 @@ Values from `nano-audio-lab/experiments/drone-prototype/drone.py`:
 
 1. Port the prototype synthesis to C in nano-audio-lab `core/`, with a desktop preview that renders the 4 presets. Compare by ear with the Python versions.
 2. Scaffold the app from Entrain, replace Entrain's tone engine with the drone core, Hold mode with the 4 presets, on device.
-3. Parameter page and live retune.
+3. Parameter page and live retune. Done: a Tune page with root, chord and five sliders (detune, brightness, movement, noise, width). Changes and preset switches crossfade over 1 s.
 4. Auto-evolve mode.
 5. Buttons and tilt. Icon. `./start package` zip and a release on GitHub.

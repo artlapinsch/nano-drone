@@ -4,7 +4,7 @@ An ambient drone synth for the iPod nano 7th generation, built as a [NanoApps](h
 
 Pick a drone, shape it with touch and the hardware buttons, and let it play forever through the headphone jack. The sound is synthesized live on the iPod, streamed through NanoApps' audio backend.
 
-Status: milestone 2 of 5. Hold mode with four presets runs on the iPod. See [docs/SPEC.md](docs/SPEC.md).
+Status: milestone 3 of 5. Four presets, a Tune page, and live changes that morph in over a second, running on the iPod. See [docs/SPEC.md](docs/SPEC.md).
 
 ## Build and install
 

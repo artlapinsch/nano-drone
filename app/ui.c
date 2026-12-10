@@ -1,12 +1,14 @@
 /*
- * ui.c: two screens.
+ * ui.c: three screens.
  *
  *   Library      the four drones. Tap one to play it. Volume keys move the
  *                highlight, play/pause opens it, Home leaves the app.
- *   Now Playing  name, notes, state, a play/pause button, and a line of
- *                measurements (prepare time, DSP load) while we learn what the
- *                iPod can afford. Volume keys set the volume, play/pause
- *                pauses, Home goes back to the Library.
+ *   Now Playing  name, notes, state, a play/pause button, a Tune button, and
+ *                a line of measurements (last retune time, DSP load). Volume
+ *                keys set the volume, play/pause pauses, Home goes back.
+ *   Tune         the parameter page: root, chord, detune, brightness,
+ *                movement, noise, width. Changes crossfade in live. Keys as
+ *                on Now Playing, Home goes back to it.
  *
  * Style helpers and the key-driven highlight follow NanoApps' Entrain UI
  * (MIT, copyright nfzerox, Merquice, Raphmatt).
@@ -18,7 +20,10 @@
 #include "platform/sys.h"
 
 #include "nal_presets.h"
+#include "nal_tune.h"
 #include "lvgl/lvgl.h"
+
+#include <string.h>
 
 /* ---- look --------------------------------------------------------------- */
 
@@ -51,7 +56,7 @@ static const struct {
     { 0x34D399, "F2  C3  D#3  A#3",     "open, windy" },
 };
 
-static lv_obj_t *s_lib, *s_now;
+static lv_obj_t *s_lib, *s_now, *s_tune_scr;
 static lv_obj_t *s_rows[NAL_PRESET_COUNT];
 static int s_sel;
 static int s_shown = -1;                /* preset on the Now screen */
@@ -59,6 +64,15 @@ static int s_shown = -1;                /* preset on the Now screen */
 static lv_obj_t *s_name_lbl, *s_notes_lbl, *s_state_lbl, *s_stats_lbl;
 static lv_obj_t *s_play_btn, *s_play_icon;
 static uint32_t s_vol_shown_ms;
+static char s_notes_shown[48];
+
+/* Tune screen */
+enum { SL_DETUNE, SL_BRIGHT, SL_MOVE, SL_NOISE, SL_WIDTH, SL_COUNT };
+static const char *const k_slider_names[SL_COUNT] = {
+    "Detune", "Brightness", "Movement", "Noise", "Width",
+};
+static lv_obj_t *s_sliders[SL_COUNT];
+static lv_obj_t *s_root_lbl, *s_chord_lbl, *s_tune_name_lbl;
 
 static void flat(lv_obj_t *o, uint32_t bg)
 {
@@ -96,6 +110,7 @@ static lv_obj_t *centered(lv_obj_t *parent, const char *text,
 /* ---- navigation --------------------------------------------------------- */
 
 static void refresh_now(void);
+static void refresh_tune(void);
 
 static void show_library(void)
 {
@@ -106,6 +121,18 @@ static void show_now(void)
 {
     refresh_now();
     lv_screen_load_anim(s_now, LV_SCR_LOAD_ANIM_MOVE_TOP, 200, 0, false);
+}
+
+static void show_now_back(void)
+{
+    refresh_now();
+    lv_screen_load_anim(s_now, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0, false);
+}
+
+static void show_tune(void)
+{
+    refresh_tune();
+    lv_screen_load_anim(s_tune_scr, LV_SCR_LOAD_ANIM_MOVE_LEFT, 200, 0, false);
 }
 
 static void open_preset(int i)
@@ -179,10 +206,32 @@ static const char *state_text(dr_state_t s)
 {
     switch (s) {
     case DR_PREPARING: return "Preparing";
-    case DR_PLAYING:   return "Playing";
+    case DR_PLAYING:   return dr_engine_retuning() ? "Retuning" : "Playing";
     case DR_PAUSED:    return "Paused";
     case DR_FAILED:    return "Could not start audio";
     default:           return "Stopped";
+    }
+}
+
+/* The notes being played, or about to be, spaced like the library. */
+static void refresh_notes(void)
+{
+    const nal_drone_params_t *p = dr_engine_params();
+    char one[48], two[48];
+    if (p && dr_engine_preset() == s_shown) {
+        nal_tune_notes(p, one, sizeof one);
+        int k = 0;
+        for (const char *c = one; *c && k < (int)sizeof two - 2; c++) {
+            two[k++] = *c;
+            if (*c == ' ') two[k++] = ' ';
+        }
+        two[k] = 0;
+    } else {
+        lv_snprintf(two, sizeof two, "%s", k_info[s_shown].notes);
+    }
+    if (strcmp(two, s_notes_shown)) {
+        lv_snprintf(s_notes_shown, sizeof s_notes_shown, "%s", two);
+        lv_label_set_text(s_notes_lbl, s_notes_shown);
     }
 }
 
@@ -190,7 +239,8 @@ static void refresh_now(void)
 {
     if (s_shown < 0) return;
     lv_label_set_text(s_name_lbl, nal_presets[s_shown].name);
-    lv_label_set_text(s_notes_lbl, k_info[s_shown].notes);
+    s_notes_shown[0] = 0;
+    refresh_notes();
     lv_obj_set_style_text_color(s_name_lbl, lv_color_hex(k_info[s_shown].color), 0);
 }
 
@@ -206,6 +256,12 @@ static void on_play(lv_event_t *e)
     dr_state_t st = dr_engine_state();
     if (st == DR_PLAYING || st == DR_PAUSED) dr_engine_toggle_pause();
     else if (s_shown >= 0) dr_engine_play(s_shown);
+}
+
+static void on_open_tune(lv_event_t *e)
+{
+    (void)e;
+    if (s_shown >= 0 && dr_engine_preset() == s_shown) show_tune();
 }
 
 static void build_now(void)
@@ -238,7 +294,166 @@ static void build_now(void)
     s_play_icon = label(s_play_btn, LV_SYMBOL_PAUSE, F_HERO, C_TEXT);
     lv_obj_center(s_play_icon);
 
-    s_stats_lbl = centered(s_now, "", F_CAPTION, C_MUTE, DR_SCREEN_H - 44);
+    lv_obj_t *tune = lv_obj_create(s_now);
+    flat(tune, C_SURFACE);
+    lv_obj_set_size(tune, 120, 40);
+    lv_obj_set_style_radius(tune, 20, 0);
+    lv_obj_align(tune, LV_ALIGN_TOP_MID, 0, 356);
+    lv_obj_add_flag(tune, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(tune, lv_color_hex(C_PRESSED), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(tune, on_open_tune, LV_EVENT_CLICKED, 0);
+    lv_obj_t *tl = label(tune, "Tune", F_BODY, C_TEXT);
+    lv_obj_center(tl);
+
+    s_stats_lbl = centered(s_now, "", F_CAPTION, C_MUTE, DR_SCREEN_H - 28);
+}
+
+/* ---- tune --------------------------------------------------------------- */
+
+static int *tune_field(nal_tune_t *t, int i)
+{
+    switch (i) {
+    case SL_DETUNE: return &t->detune;
+    case SL_BRIGHT: return &t->bright;
+    case SL_MOVE:   return &t->move;
+    case SL_NOISE:  return &t->noise;
+    default:        return &t->width;
+    }
+}
+
+static void refresh_tune(void)
+{
+    nal_tune_t t = *dr_engine_tune();
+    char note[6];
+    nal_note_name(t.root, note);
+    lv_label_set_text(s_root_lbl, note);
+    lv_label_set_text(s_chord_lbl, nal_chords[t.chord].name);
+    for (int i = 0; i < SL_COUNT; i++)
+        lv_slider_set_value(s_sliders[i], *tune_field(&t, i), LV_ANIM_OFF);
+    if (s_shown >= 0) {
+        lv_label_set_text(s_tune_name_lbl, nal_presets[s_shown].name);
+        lv_obj_set_style_text_color(s_tune_name_lbl,
+                                    lv_color_hex(k_info[s_shown].color), 0);
+    }
+}
+
+static void on_root(lv_event_t *e)
+{
+    int d = (int)(lv_intptr_t)lv_event_get_user_data(e);
+    nal_tune_t t = *dr_engine_tune();
+    t.root += d;
+    dr_engine_retune(&t);
+    refresh_tune();
+}
+
+static void on_chord(lv_event_t *e)
+{
+    (void)e;
+    nal_tune_t t = *dr_engine_tune();
+    t.chord = (t.chord + 1) % NAL_CHORD_COUNT;
+    dr_engine_retune(&t);
+    refresh_tune();
+}
+
+static void on_slider(lv_event_t *e)
+{
+    int i = (int)(lv_intptr_t)lv_event_get_user_data(e);
+    nal_tune_t t = *dr_engine_tune();
+    *tune_field(&t, i) = (int)lv_slider_get_value(lv_event_get_target_obj(e));
+    dr_engine_retune(&t);
+}
+
+static void on_reset(lv_event_t *e)
+{
+    (void)e;
+    dr_engine_reset_tune();
+    refresh_tune();
+}
+
+static void on_tune_back(lv_event_t *e)
+{
+    (void)e;
+    show_now_back();
+}
+
+static lv_obj_t *tap_box(lv_obj_t *parent, int x, int y, int w, int h,
+                         lv_event_cb_t cb, void *ud)
+{
+    lv_obj_t *b = lv_obj_create(parent);
+    flat(b, C_BG);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(b, lv_color_hex(C_PRESSED), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
+    return b;
+}
+
+static void build_tune(void)
+{
+    s_tune_scr = lv_obj_create(NULL);
+    flat(s_tune_scr, C_BG);
+
+    lv_obj_t *back = tap_box(s_tune_scr, 0, 8, 64, 48, on_tune_back, 0);
+    lv_obj_center(label(back, LV_SYMBOL_LEFT, F_TITLE, C_DIM));
+    lv_obj_t *reset = tap_box(s_tune_scr, DR_SCREEN_W - 76, 8, 76, 48,
+                              on_reset, 0);
+    lv_obj_center(label(reset, "Reset", F_CAPTION, C_DIM));
+    s_tune_name_lbl = label(s_tune_scr, "", F_BODY, C_TEXT);
+    lv_obj_align(s_tune_name_lbl, LV_ALIGN_TOP_MID, 0, 22);
+
+    /* Root: minus, note, plus. */
+    int y = 70;
+    lv_obj_t *rl = label(s_tune_scr, "Root", F_BODY, C_TEXT);
+    lv_obj_set_pos(rl, PAD, y + 10);
+    lv_obj_t *minus = tap_box(s_tune_scr, 104, y, 40, 40, on_root,
+                              (void *)(lv_intptr_t)-1);
+    flat(minus, C_SURFACE);
+    lv_obj_set_style_radius(minus, 20, 0);
+    lv_obj_set_style_bg_color(minus, lv_color_hex(C_PRESSED), LV_STATE_PRESSED);
+    lv_obj_center(label(minus, LV_SYMBOL_MINUS, F_BODY, C_TEXT));
+    s_root_lbl = label(s_tune_scr, "", F_TITLE, C_ACCENT);
+    lv_obj_set_width(s_root_lbl, 40);
+    lv_obj_set_style_text_align(s_root_lbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_root_lbl, 144, y + 8);
+    lv_obj_t *plus = tap_box(s_tune_scr, DR_SCREEN_W - PAD - 40, y, 40, 40,
+                             on_root, (void *)(lv_intptr_t)1);
+    flat(plus, C_SURFACE);
+    lv_obj_set_style_radius(plus, 20, 0);
+    lv_obj_set_style_bg_color(plus, lv_color_hex(C_PRESSED), LV_STATE_PRESSED);
+    lv_obj_center(label(plus, LV_SYMBOL_PLUS, F_BODY, C_TEXT));
+
+    /* Chord: tap the row for the next one. */
+    y = 120;
+    lv_obj_t *crow = tap_box(s_tune_scr, 0, y, DR_SCREEN_W, 44, on_chord, 0);
+    lv_obj_t *cl = label(crow, "Chord", F_BODY, C_TEXT);
+    lv_obj_align(cl, LV_ALIGN_LEFT_MID, PAD, 0);
+    s_chord_lbl = label(crow, "", F_BODY, C_ACCENT);
+    lv_obj_align(s_chord_lbl, LV_ALIGN_RIGHT_MID, -PAD - 16, 0);
+    lv_obj_t *chev = label(crow, LV_SYMBOL_RIGHT, F_CAPTION, C_DIM);
+    lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -PAD, 0);
+
+    /* Sliders, 0..100. Same style as Entrain's volume slider. */
+    y = 178;
+    for (int i = 0; i < SL_COUNT; i++, y += 50) {
+        lv_obj_t *l = label(s_tune_scr, k_slider_names[i], F_CAPTION, C_DIM);
+        lv_obj_set_pos(l, PAD, y);
+        lv_obj_t *sl = lv_slider_create(s_tune_scr);
+        lv_obj_set_size(sl, DR_SCREEN_W - 2 * PAD - 8, 8);
+        lv_obj_set_pos(sl, PAD + 4, y + 26);
+        lv_slider_set_range(sl, 0, 100);
+        lv_obj_set_style_bg_color(sl, lv_color_hex(C_SURFACE), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(sl, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(sl, lv_color_hex(C_TEXT), LV_PART_KNOB);
+        lv_obj_set_style_radius(sl, 2, LV_PART_MAIN);
+        lv_obj_set_style_radius(sl, 2, LV_PART_INDICATOR);
+        lv_obj_set_style_pad_all(sl, 9, LV_PART_KNOB);
+        lv_obj_set_ext_click_area(sl, 18);
+        lv_obj_add_event_cb(sl, on_slider, LV_EVENT_VALUE_CHANGED,
+                            (void *)(lv_intptr_t)i);
+        s_sliders[i] = sl;
+    }
 }
 
 static void tick_now(void)
@@ -246,6 +461,7 @@ static void tick_now(void)
     if (lv_screen_active() != s_now) return;
 
     dr_state_t st = dr_engine_state();
+    refresh_notes();
     lv_label_set_text(s_state_lbl, state_text(st));
     lv_label_set_text(s_play_icon,
                       st == DR_PLAYING || st == DR_PREPARING ? LV_SYMBOL_PAUSE
@@ -256,7 +472,7 @@ static void tick_now(void)
         lv_snprintf(buf, sizeof buf, "Volume %d", en_audio_get_volume());
     } else if (st == DR_PLAYING || st == DR_PAUSED) {
         uint32_t pm = dr_engine_dsp_permille();
-        lv_snprintf(buf, sizeof buf, "prepare %u ms   DSP %u.%u%%",
+        lv_snprintf(buf, sizeof buf, "retune %u ms   DSP %u.%u%%",
                     (unsigned)dr_engine_prepare_ms(),
                     (unsigned)(pm / 10), (unsigned)(pm % 10));
     } else {
@@ -271,6 +487,7 @@ void dr_ui_init(void)
 {
     build_library();
     build_now();
+    build_tune();
     if (!dr_engine_init()) {
         lv_obj_t *err = centered(s_lib, "Not enough memory for the synth",
                                  F_CAPTION, 0xF87171, DR_SCREEN_H - 64);
@@ -320,7 +537,10 @@ void dr_ui_key(dr_key_t key)
     case DR_KEY_VOL_UP:     change_volume(+5); break;
     case DR_KEY_VOL_DOWN:   change_volume(-5); break;
     case DR_KEY_PLAY_PAUSE: on_play(0); break;
-    case DR_KEY_BACK:       show_library(); break;
+    case DR_KEY_BACK:
+        if (lv_screen_active() == s_tune_scr) show_now_back();
+        else show_library();
+        break;
     }
 }
 
